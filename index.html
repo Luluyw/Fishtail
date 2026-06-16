@@ -1,0 +1,726 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>灵动 3D 鱼群自主游动系统 (精细控光版)</title>
+    <style>
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #030a16;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            user-select: none;
+        }
+
+        /* 视频背景：高透明度以清晰看清人脸和双手 */
+        #video-container {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 1;
+            transform: scaleX(-1); /* 镜像画面 */
+        }
+
+        #webcam {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            opacity: 0.55; /* 保持高可视度，清晰看见人脸与手势 */
+            filter: saturate(1.4) contrast(1.1) brightness(0.95);
+        }
+
+        /* 柔和的深海微光叠加层 */
+        .sea-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: radial-gradient(circle at 50% 30%, rgba(0, 80, 150, 0.1) 0%, rgba(3, 10, 22, 0.45) 90%);
+            z-index: 2;
+            pointer-events: none;
+        }
+
+        /* WebGL Canvas */
+        #canvas-container {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 3;
+            pointer-events: none;
+        }
+
+        /* 悬浮 UI 面板 */
+        #ui-overlay {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            z-index: 10;
+            color: #ffffff;
+            pointer-events: none;
+        }
+
+        .info-card {
+            background: rgba(3, 15, 37, 0.85);
+            border: 1px solid rgba(0, 229, 255, 0.3);
+            border-radius: 12px;
+            padding: 18px;
+            backdrop-filter: blur(10px);
+            margin-bottom: 12px;
+            max-width: 320px;
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
+        }
+
+        h2 {
+            margin: 0 0 10px 0;
+            font-size: 16px;
+            color: #00e5ff;
+            letter-spacing: 1px;
+            text-shadow: 0 0 8px rgba(0, 229, 255, 0.5);
+        }
+
+        p {
+            margin: 6px 0;
+            font-size: 13px;
+            color: #eceff1;
+            line-height: 1.6;
+        }
+
+        .highlight {
+            color: #00e5ff;
+            font-weight: bold;
+        }
+
+        /* 状态标识灯 */
+        .status-dot {
+            display: inline-block;
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background-color: #ff1744;
+            margin-right: 6px;
+        }
+
+        .status-dot.active {
+            background-color: #00e5ff;
+            box-shadow: 0 0 8px #00e5ff;
+        }
+
+        /* 加载界面 */
+        #loading-panel {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: #030a16;
+            z-index: 20;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            color: #ffffff;
+            transition: opacity 0.5s ease;
+        }
+
+        .spinner {
+            width: 55px;
+            height: 55px;
+            border: 3.5px solid rgba(0, 229, 255, 0.15);
+            border-radius: 50%;
+            border-top-color: #00e5ff;
+            animation: spin 1s linear infinite;
+            margin-bottom: 20px;
+        }
+
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+
+        #status-bar {
+            margin-top: 10px;
+            font-size: 12px;
+            color: #00e5ff;
+        }
+    </style>
+
+    <!-- 引入 Three.js -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <!-- 引入 MediaPipe 库 -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+</head>
+<body>
+
+    <div id="loading-panel">
+        <div class="spinner"></div>
+        <div style="font-size: 18px; letter-spacing: 2px;">初始化灵动深海粒子生态...</div>
+        <div id="status-bar">加载高精手势识别传感器...</div>
+    </div>
+
+    <!-- 摄像头画面：调高亮度及对比度 -->
+    <div id="video-container">
+        <video id="webcam" autoplay playsinline></video>
+    </div>
+
+    <!-- 梦幻深海色调叠加 -->
+    <div class="sea-overlay"></div>
+
+    <!-- 粒子绘制画布 -->
+    <div id="canvas-container"></div>
+
+    <!-- UI 面板 -->
+    <div id="ui-overlay">
+        <div class="info-card">
+            <h2>深海交互手势指令</h2>
+            <p><span class="highlight">左手张开：</span>粒子汇聚成文字 <span class="highlight">"你好"</span></p>
+            <p><span class="highlight">左手手势 2：</span>粒子汇聚成文字 <span class="highlight">"我是鱼尾"</span></p>
+            <p><span class="highlight">左手握拳：</span>粒子结合成 <span class="highlight">"3D 灵动小大鱼"</span></p>
+            <p><span class="highlight">右手食指：</span>大鱼头部 360° 旋转游动追随</p>
+            <p><span class="highlight">双手张合：</span>闲置状态下控制粒子收缩扩散</p>
+        </div>
+        <div class="info-card">
+            <h2>实时体感检测状态</h2>
+            <p><span id="left-dot" class="status-dot"></span>左手（屏幕左侧形态）: <span id="left-hand-status" class="highlight">未检测</span></p>
+            <p><span id="right-dot" class="status-dot"></span>右手（屏幕右侧追踪）: <span id="right-hand-status" class="highlight">未检测</span></p>
+        </div>
+    </div>
+
+    <script>
+        // --- 1. 全局配置与参数 ---
+        const particleCount = 3200; 
+        let scene, camera, renderer, particleGeometry, particleSystem;
+        let currentPositions;
+        
+        // 核心运行状态
+        const STATE_IDLE = 0;
+        const STATE_FISH = 1;
+        const STATE_HELLO = 2;
+        const STATE_TAIL = 3;
+        let activeState = STATE_IDLE;
+
+        // 目标形状定位点数组（局部坐标系）
+        let idleTargets = new Float32Array(particleCount * 3);
+        let fishTargets = new Float32Array(particleCount * 3);
+        let helloTargets = new Float32Array(particleCount * 3);
+        let tailTargets = new Float32Array(particleCount * 3);
+
+        // 随机小鱼微粒的运动偏移相位
+        let fishIndividualPhases = new Float32Array(particleCount);
+
+        // 动态交互物理平滑量
+        let currentScale = 1.0;
+        let targetScale = 1.0;
+        
+        // 物理追随：大鱼的世界中心点
+        let fishCenter = new THREE.Vector3(0, 0, 0);
+        let targetFishCenter = new THREE.Vector3(0, 0, 0);
+        
+        let clock = new THREE.Clock();
+
+        // 页面元素抓取
+        const videoElement = document.getElementById('webcam');
+        const loadingPanel = document.getElementById('loading-panel');
+        const statusBar = document.getElementById('status-bar');
+        const leftHandStatusText = document.getElementById('left-hand-status');
+        const rightHandStatusText = document.getElementById('right-hand-status');
+        const leftDot = document.getElementById('left-dot');
+        const rightDot = document.getElementById('right-dot');
+
+        // --- 2. 初始化 Three.js 引擎 ---
+        function initThree() {
+            const container = document.getElementById('canvas-container');
+            
+            scene = new THREE.Scene();
+            scene.fog = new THREE.FogExp2(0x030a16, 0.04);
+
+            camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 100);
+            camera.position.z = 6.5;
+
+            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            container.appendChild(renderer.domElement);
+
+            // 生成超高清晰度、控光卓越的小鱼贴图
+            const fishParticleTexture = createFishParticleTexture();
+
+            particleGeometry = new THREE.BufferGeometry();
+            currentPositions = new Float32Array(particleCount * 3);
+            const colors = new Float32Array(particleCount * 3);
+
+            // 【色彩重构】：大幅削减耀眼纯白，代以层次丰饶的深海幽蓝及青色
+            for (let i = 0; i < particleCount; i++) {
+                const i3 = i * 3;
+                currentPositions[i3] = (Math.random() - 0.5) * 12;
+                currentPositions[i3 + 1] = (Math.random() - 0.5) * 12;
+                currentPositions[i3 + 2] = (Math.random() - 0.5) * 8;
+
+                // 产生个体游泳动作相位差
+                fishIndividualPhases[i] = Math.random() * Math.PI * 2;
+
+                const randColor = Math.random();
+                if (randColor < 0.75) {
+                    // 75% 比例分配给：深邃而饱满的生物萤光蓝
+                    colors[i3] = 0.0;                              // R (无红色通道，避免杂色)
+                    colors[i3 + 1] = 0.35 + Math.random() * 0.25;  // G
+                    colors[i3 + 2] = 0.85 + Math.random() * 0.15;  // B 
+                } else if (randColor < 0.95) {
+                    // 20% 比例分配给：亮丽迷人的霓虹青绿
+                    colors[i3] = 0.0;
+                    colors[i3 + 1] = 0.75 + Math.random() * 0.15;
+                    colors[i3 + 2] = 0.90 + Math.random() * 0.1;
+                } else {
+                    // 仅保留极其稀有的 5% 比例给：温和柔滑的浅白冰蓝，用作鳞光微颤
+                    colors[i3] = 0.85; 
+                    colors[i3 + 1] = 0.95;
+                    colors[i3 + 2] = 1.0;
+                }
+            }
+
+            particleGeometry.setAttribute('position', new THREE.BufferAttribute(currentPositions, 3));
+            particleGeometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+            // 点材质：微调单个尺寸 (0.45 -> 0.38) 并增加半透明度级联 (opacity: 0.85)，双重防晒，完美拒绝曝光
+            const particleMaterial = new THREE.PointsMaterial({
+                size: 0.38, 
+                map: fishParticleTexture,
+                transparent: true,
+                opacity: 0.85, // 优雅的合并折射
+                blending: THREE.AdditiveBlending,
+                depthWrite: false,
+                vertexColors: true
+            });
+
+            particleSystem = new THREE.Points(particleGeometry, particleMaterial);
+            scene.add(particleSystem);
+
+            // 预设点集形态
+            generateTargetShapes();
+
+            window.addEventListener('resize', onWindowResize);
+        }
+
+        // --- 3. 画布绘制高清晰、高对比度的“小鱼”微观粒子贴图 ---
+        function createFishParticleTexture() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 128; // 保持 128x128 高分辨率保证鱼身轮廓清晰
+            canvas.height = 128;
+            const ctx = canvas.getContext('2d');
+            
+            ctx.clearRect(0, 0, 128, 128);
+
+            // 1. 绘制实体小鱼核心剪影（头部朝右，尾部朝左）
+            ctx.fillStyle = 'rgba(255, 255, 255, 1.0)';
+            ctx.beginPath();
+            
+            // 鱼身腹背流线弧形
+            ctx.moveTo(100, 64); // 鱼头最右点
+            ctx.bezierCurveTo(72, 32, 45, 48, 30, 64); // 鱼背
+            ctx.bezierCurveTo(45, 80, 72, 96, 100, 64); // 鱼腹
+            
+            // 优雅的分叉尾鳍
+            ctx.lineTo(15, 44);
+            ctx.quadraticCurveTo(24, 64, 15, 84);
+            ctx.lineTo(30, 64);
+            
+            ctx.closePath();
+            ctx.fill();
+
+            // 2. 【防晒调色】：鱼头改为剔透的冰蓝，鱼尾注入深幽宝蓝，消除白叠曝光
+            ctx.globalCompositeOperation = 'source-in';
+            const grad = ctx.createRadialGradient(85, 64, 2, 50, 64, 55);
+            grad.addColorStop(0, 'rgba(230, 250, 255, 0.9)'); // 略带浅蓝的水晶白
+            grad.addColorStop(0.35, '#00b5ff');               // 鲜艳的中部青色
+            grad.addColorStop(1.0, '#001ea6');                // 深邃沉稳的皇家尾部暗蓝
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, 128, 128);
+
+            // 3. 柔化背景发光圈，透明度下调 (0.55 -> 0.30)，降低整体发光溢出
+            ctx.globalCompositeOperation = 'destination-over';
+            const glow = ctx.createRadialGradient(64, 64, 8, 64, 64, 55);
+            glow.addColorStop(0, 'rgba(0, 180, 255, 0.30)');
+            glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+            ctx.fillStyle = glow;
+            ctx.beginPath();
+            ctx.arc(64, 64, 60, 0, Math.PI * 2);
+            ctx.fill();
+
+            return new THREE.CanvasTexture(canvas);
+        }
+
+        // --- 4. 优化：紧凑型大鱼和文字形态设计 ---
+        function generateTargetShapes() {
+            // 4.1 闲置散逸形态
+            for (let i = 0; i < particleCount; i++) {
+                const i3 = i * 3;
+                const angle = Math.random() * Math.PI * 2;
+                const radius = Math.random() * 2.3;
+                idleTargets[i3] = Math.cos(angle) * radius;
+                idleTargets[i3 + 1] = Math.sin(angle) * radius;
+                idleTargets[i3 + 2] = (Math.random() - 0.5) * 1.3;
+            }
+
+            // 4.2 【体型娇小】流线型“小大鱼形态”构建
+            for (let i = 0; i < particleCount; i++) {
+                const i3 = i * 3;
+                
+                // 将 X 轴跨度严格控制在 -1.0 至 1.0 之间
+                const x = (i / particleCount) * 2.0 - 1.0;
+
+                let r = 0;
+                if (x > 0.4) {
+                    r = Math.sin((1.0 - x) / 0.6 * Math.PI / 2) * 0.38;
+                } else if (x > -0.5) {
+                    r = 0.38 - (x - 0.4) * (x - 0.4) * 0.15;
+                } else {
+                    r = 0.16 * (x + 1.0);
+                }
+                r = Math.max(0.01, r);
+
+                const angle = Math.random() * Math.PI * 2;
+                let y = Math.sin(angle) * r * (Math.random() * 0.7 + 0.3);
+                let z = Math.cos(angle) * r * 0.5 * (Math.random() * 0.7 + 0.3);
+
+                // 立体小背鳍
+                if (x > -0.3 && x < 0.2 && Math.random() > 0.7) {
+                    const finHeight = (0.25 - Math.abs(x)) * 0.6;
+                    y += Math.random() * finHeight;
+                }
+
+                // 侧展胸鳍
+                if (x > 0.15 && x < 0.5 && Math.random() > 0.75) {
+                    const finWidth = (x - 0.15) * 0.5;
+                    if (Math.sin(angle) > 0) {
+                        z += Math.random() * finWidth;
+                    } else {
+                        z -= Math.random() * finWidth;
+                    }
+                }
+
+                // 尾鳍 (x < -0.7)
+                if (x < -0.7) {
+                    const factor = Math.abs(x + 0.7);
+                    y = (Math.random() - 0.5) * 0.8 * factor;
+                    z = (Math.random() - 0.5) * 0.05;
+                }
+
+                fishTargets[i3] = x;
+                fishTargets[i3 + 1] = y;
+                fishTargets[i3 + 2] = z;
+            }
+
+            // 4.3 渲染文字到三维数组
+            rasterizeText("你好", helloTargets);
+            rasterizeText("我是鱼尾", tailTargets);
+        }
+
+        // 离屏 Canvas 光栅采样工具
+        function rasterizeText(text, targetArray) {
+            const canvas = document.createElement('canvas');
+            canvas.width = 256;
+            canvas.height = 128;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#000000';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.fillStyle = '#ffffff';
+            ctx.font = 'bold 30px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(text, canvas.width / 2, canvas.height / 2);
+
+            const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+            const pts = [];
+
+            for (let y = 0; y < canvas.height; y += 2) {
+                for (let x = 0; x < canvas.width; x += 2) {
+                    const idx = (y * canvas.width + x) * 4;
+                    if (imgData.data[idx] > 120) {
+                        pts.push({
+                            x: (x - canvas.width / 2) * 0.042,
+                            y: -(y - canvas.height / 2) * 0.042
+                        });
+                    }
+                }
+            }
+
+            for (let i = 0; i < particleCount; i++) {
+                const i3 = i * 3;
+                if (pts.length > 0) {
+                    const sample = pts[i % pts.length];
+                    targetArray[i3] = sample.x + (Math.random() - 0.5) * 0.06;
+                    targetArray[i3 + 1] = sample.y + (Math.random() - 0.5) * 0.06;
+                    targetArray[i3 + 2] = (Math.random() - 0.5) * 0.2;
+                } else {
+                    targetArray[i3] = (Math.random() - 0.5) * 6;
+                    targetArray[i3 + 1] = (Math.random() - 0.5) * 6;
+                    targetArray[i3 + 2] = 0;
+                }
+            }
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        // --- 5. 动画与 360° 鱼头领航游动控制 ---
+        function animate() {
+            requestAnimationFrame(animate);
+
+            const time = clock.getElapsedTime();
+            const delta = Math.min(clock.getDelta(), 0.1); 
+            const positions = particleGeometry.attributes.position.array;
+
+            if (activeState === STATE_FISH) {
+                const moveDirection = new THREE.Vector3().subVectors(targetFishCenter, fishCenter);
+                const distance = moveDirection.length();
+
+                if (distance > 0.1) {
+                    moveDirection.normalize();
+                    const swimSpeed = Math.min(distance * 2.5, 3.8);
+                    fishCenter.addScaledVector(moveDirection, swimSpeed * 0.016); 
+
+                    const targetRotation = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(1, 0, 0), moveDirection);
+                    particleSystem.quaternion.slerp(targetRotation, 0.09);
+                } else {
+                    const hoverOffset = new THREE.Vector3(
+                        Math.sin(time * 1.5) * 0.05,
+                        Math.cos(time * 1.2) * 0.05,
+                        0
+                    );
+                    const hoverDir = new THREE.Vector3(1, 0, 0).addScaledVector(hoverOffset, 0.4).normalize();
+                    const targetRotation = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(1, 0, 0), hoverDir);
+                    particleSystem.quaternion.slerp(targetRotation, 0.05);
+                }
+
+                particleSystem.position.copy(fishCenter);
+
+            } else {
+                particleSystem.position.lerp(new THREE.Vector3(0, 0, 0), 0.08);
+                particleSystem.quaternion.slerp(new THREE.Quaternion(), 0.08);
+            }
+
+            currentScale += (targetScale - currentScale) * 0.08;
+
+            for (let i = 0; i < particleCount; i++) {
+                const i3 = i * 3;
+                let tx = 0, ty = 0, tz = 0;
+
+                switch (activeState) {
+                    case STATE_IDLE:
+                        const currentWaveX = Math.sin(time * 0.4 + i * 0.015) * 0.25;
+                        const currentWaveY = Math.cos(time * 0.35 + i * 0.01) * 0.25;
+                        tx = idleTargets[i3] * currentScale + currentWaveX;
+                        ty = idleTargets[i3 + 1] * currentScale + currentWaveY;
+                        tz = idleTargets[i3 + 2] * currentScale;
+                        break;
+
+                    case STATE_FISH:
+                        const fishX = fishTargets[i3];
+                        
+                        const microWiggleSpeed = 8.5;
+                        const phase = fishIndividualPhases[i];
+                        const microWiggleY = Math.sin(time * microWiggleSpeed + phase) * 0.04;
+                        const microWiggleZ = Math.cos(time * microWiggleSpeed * 0.8 + phase) * 0.04;
+
+                        const waveScale = (0.9 - fishX * 0.4); 
+                        const swimWave = Math.sin(time * 4.8 - fishX * 3.0) * 0.1 * waveScale;
+
+                        tx = fishX;
+                        ty = fishTargets[i3 + 1] + swimWave + microWiggleY;
+                        tz = fishTargets[i3 + 2] + microWiggleZ;
+                        break;
+
+                    case STATE_HELLO:
+                        tx = helloTargets[i3];
+                        ty = helloTargets[i3 + 1] + Math.sin(time * 1.8 + tx * 1.5) * 0.12;
+                        tz = helloTargets[i3 + 2];
+                        break;
+
+                    case STATE_TAIL:
+                        tx = tailTargets[i3];
+                        ty = tailTargets[i3 + 1] + Math.sin(time * 1.8 + tx * 1.5) * 0.12;
+                        tz = tailTargets[i3 + 2];
+                        break;
+                }
+
+                // 朝局部空间目标插值 (变形)
+                positions[i3] += (tx - positions[i3]) * 0.085;
+                positions[i3 + 1] += (ty - positions[i3 + 1]) * 0.085;
+                positions[i3 + 2] += (tz - positions[i3 + 2]) * 0.085;
+            }
+
+            particleGeometry.attributes.position.needsUpdate = true;
+            renderer.render(scene, camera);
+        }
+
+        // --- 6. 基于物理屏幕坐标防混淆的手势识别系统 ---
+        function getDistance(p1, p2) {
+            return Math.sqrt(Math.pow(p1.x - p2.x, 2) + Math.pow(p1.y - p2.y, 2) + Math.pow(p1.z - p2.z, 2));
+        }
+
+        function isFingerExtended(landmarks, tipIdx, pipIdx) {
+            return getDistance(landmarks[0], landmarks[tipIdx]) > getDistance(landmarks[0], landmarks[pipIdx]);
+        }
+
+        function getHandOpenness(landmarks) {
+            const wrist = landmarks[0];
+            const tips = [8, 12, 16, 20];
+            let sum = 0;
+            tips.forEach(idx => sum += getDistance(wrist, landmarks[idx]));
+            return sum / 4;
+        }
+
+        function analyzeGestures(results) {
+            if (!results.multiHandLandmarks || results.multiHandLandmarks.length === 0) {
+                leftHandStatusText.innerText = "未检测";
+                rightHandStatusText.innerText = "未检测";
+                leftDot.classList.remove('active');
+                rightDot.classList.remove('active');
+                activeState = STATE_IDLE;
+                targetScale = 1.0;
+                targetFishCenter.set(0, 0, 0);
+                return;
+            }
+
+            let leftHandLandmarks = null;
+            let rightHandLandmarks = null;
+
+            results.multiHandLandmarks.forEach((landmarks) => {
+                const wristX = landmarks[0].x;
+                if (wristX > 0.5) {
+                    leftHandLandmarks = landmarks;
+                } else {
+                    rightHandLandmarks = landmarks;
+                }
+            });
+
+            // 6.1 左半屏手势解析
+            if (leftHandLandmarks) {
+                leftDot.classList.add('active');
+                const indexExt = isFingerExtended(leftHandLandmarks, 8, 6);
+                const middleExt = isFingerExtended(leftHandLandmarks, 12, 10);
+                const ringExt = isFingerExtended(leftHandLandmarks, 16, 14);
+                const pinkyExt = isFingerExtended(leftHandLandmarks, 20, 18);
+
+                if (!indexExt && !middleExt && !ringExt && !pinkyExt) {
+                    activeState = STATE_FISH;
+                    leftHandStatusText.innerText = "握拳 (组合立体大鱼 🐟)";
+                } else if (indexExt && middleExt && !ringExt && !pinkyExt) {
+                    activeState = STATE_TAIL;
+                    leftHandStatusText.innerText = "手势 2 (文字 '我是鱼尾' ✌️)";
+                } else if (indexExt && middleExt && ringExt && pinkyExt) {
+                    activeState = STATE_HELLO;
+                    leftHandStatusText.innerText = "手势开 (文字 '你好' 👋)";
+                } else {
+                    activeState = STATE_IDLE;
+                    leftHandStatusText.innerText = "中立姿态";
+                }
+
+                if (activeState === STATE_IDLE) {
+                    const openness = getHandOpenness(leftHandLandmarks);
+                    targetScale = THREE.MathUtils.mapLinear(openness, 0.16, 0.44, 0.4, 2.6);
+                    targetScale = THREE.MathUtils.clamp(targetScale, 0.4, 2.8);
+                    leftHandStatusText.innerText = `闲置中 (呼吸缩放: ${targetScale.toFixed(1)}x)`;
+                }
+            } else {
+                leftDot.classList.remove('active');
+                leftHandStatusText.innerText = "未检测";
+            }
+
+            // 6.2 右半屏手势解析
+            if (rightHandLandmarks) {
+                rightDot.classList.add('active');
+                const indexExt = isFingerExtended(rightHandLandmarks, 8, 6);
+                const middleExt = isFingerExtended(rightHandLandmarks, 12, 10);
+                const ringExt = isFingerExtended(rightHandLandmarks, 16, 14);
+                const pinkyExt = isFingerExtended(rightHandLandmarks, 20, 18);
+
+                if (indexExt && !middleExt && !ringExt && !pinkyExt) {
+                    rightHandStatusText.innerText = "食指指引 (大鱼 360° 游动中 👆)";
+                    
+                    const indexTip = rightHandLandmarks[8];
+                    
+                    const aspect = window.innerWidth / window.innerHeight;
+                    const mapX = (0.5 - indexTip.x) * 6.5 * aspect; 
+                    const mapY = (0.5 - indexTip.y) * 5.3;
+                    const mapZ = (0.5 - indexTip.z) * 2.0;
+
+                    targetFishCenter.set(mapX, mapY, mapZ);
+                } else {
+                    rightHandStatusText.innerText = "无指引姿态";
+                    if (activeState !== STATE_FISH) {
+                        targetFishCenter.set(0, 0, 0);
+                    }
+                }
+            } else {
+                rightDot.classList.remove('active');
+                rightHandStatusText.innerText = "未检测";
+                if (activeState !== STATE_FISH) {
+                    targetFishCenter.set(0, 0, 0);
+                }
+            }
+
+            if (!leftHandLandmarks && !rightHandLandmarks) {
+                activeState = STATE_IDLE;
+                targetScale = 1.0;
+            }
+        }
+
+        // --- 7. 系统引导与流程载入 ---
+        async function main() {
+            initThree();
+            animate();
+
+            const hands = new Hands({
+                locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+            });
+
+            hands.setOptions({
+                maxNumHands: 2,
+                modelComplexity: 1,
+                minDetectionConfidence: 0.65,
+                minTrackingConfidence: 0.65
+            });
+
+            hands.onResults((results) => {
+                analyzeGestures(results);
+            });
+
+            try {
+                const cameraUtils = new Camera(videoElement, {
+                    onFrame: async () => {
+                        await hands.send({ image: videoElement });
+                    },
+                    width: 640,
+                    height: 480
+                });
+                
+                await cameraUtils.start();
+                statusBar.innerText = "手势雷达与视觉环境加载就绪";
+                
+                setTimeout(() => {
+                    loadingPanel.style.opacity = '0';
+                    setTimeout(() => loadingPanel.style.display = 'none', 500);
+                }, 1000);
+
+            } catch (err) {
+                statusBar.innerText = "启动摄像头失败: " + err.message;
+                console.error(err);
+            }
+        }
+
+        window.onload = main;
+    </script>
+</body>
+</html>
